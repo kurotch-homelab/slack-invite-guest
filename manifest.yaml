@@ -1,0 +1,21 @@
+display_information:
+  name: Guest Invite
+features:
+  bot_user:
+    display_name: Guest Invite
+    always_online: false
+  slash_commands:
+    - command: /invite-guest
+      url: https://example.com/slack/commands
+      description: 許可されたゲストをこのチャンネルに招待
+      usage_hint: "@guest"
+      should_escape: true
+oauth_config:
+  scopes:
+    bot:
+      - commands
+      - users:read
+      - channels:read
+      - usergroups:read
+settings:
+  org_deploy_enabled: false

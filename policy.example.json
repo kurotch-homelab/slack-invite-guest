@@ -1,0 +1,11 @@
+{
+  "enterpriseId": "E012EXAMPLE",
+  "teamId": "T012EXAMPLE",
+  "guests": {
+    "U012GUEST": {
+      "actorIds": ["U012STAFF"],
+      "groupIds": ["S012SUPPORT"],
+      "channelIds": ["C012PROJECT"]
+    }
+  }
+}
