@@ -4,8 +4,7 @@
   "guests": {
     "U012GUEST": {
       "actorIds": ["U012STAFF"],
-      "groupIds": ["S012SUPPORT"],
-      "channelIds": ["C012PROJECT"]
+      "groupIds": ["S012SUPPORT"]
     }
   }
 }

@@ -5,12 +5,12 @@ import { once } from 'node:events'
 import { authentic, invite, parseCommand, slackClient, validatePolicy } from './invite.mjs'
 import { commandServer } from './server.mjs'
 
-const policy = { enterpriseId: 'E1', teamId: 'T1', guests: { UG: { actorIds: ['UA'], groupIds: ['S1'], channelIds: ['C1'] } } }
+const policy = { enterpriseId: 'E1', teamId: 'T1', guests: { UG: { actorIds: ['UA'], groupIds: ['S1'] } } }
 const job = { actor: 'UA', guest: 'UG', channel: 'C1' }
-function fixture() {
+function fixture(channelId = 'C1') {
   const human = { team_id: 'T1', deleted: false, is_bot: false, is_app_user: false, is_ultra_restricted: false }
   const users = { UA: { ...human, id: 'UA', is_restricted: false }, UG: { ...human, id: 'UG', is_restricted: true } }
-  const channel = { id: 'C1', context_team_id: 'T1', is_channel: true, is_ext_shared: false, is_pending_ext_shared: false,
+  const channel = { id: channelId, context_team_id: 'T1', is_channel: true, is_ext_shared: false, is_pending_ext_shared: false,
     is_private: false, is_archived: false, is_im: false, is_mpim: false }
   const members = ['UA']
   const calls = []
@@ -20,12 +20,15 @@ function fixture() {
     let result
     if (method === 'admin.conversations.invite') {
       assert.equal(options.headers.Authorization, 'Bearer xoxp-test')
-      assert.deepEqual(JSON.parse(options.body), { channel_id: 'C1', user_ids: ['UG'] })
+      assert.deepEqual(JSON.parse(options.body), { channel_id: channelId, user_ids: ['UG'] })
       result = {}
     } else {
       assert.equal(options.headers.Authorization, 'Bearer xoxb-test')
       if (method === 'users.info') result = { user: users[url.searchParams.get('user')] }
-      else if (method === 'conversations.info') result = { channel }
+      else if (method === 'conversations.info') {
+        assert.equal(url.searchParams.get('channel'), channelId)
+        result = { channel }
+      }
       else if (method === 'usergroups.users.list') result = { users: [...members] }
       else assert.fail('Unexpected method')
     }
@@ -75,16 +78,34 @@ for (const method of ['users.info', 'conversations.info', 'usergroups.users.list
 
 const fields = { enterprise_id: 'E1', team_id: 'T1', user_id: 'UA', channel_id: 'C1', command: '/invite-guest',
   text: '<@UG|guest>', response_url: 'https://hooks.slack.com/commands/T1/test' }
-test('never borrows another guest’s allowed actor or channel', async () => {
+for (const [channel, rules] of [['CNEW1', policy], ['CNEW2', groupPolicy]]) {
+  test('invites into unregistered invocation channel ' + channel, async () => {
+    const f = fixture(channel)
+    const parsed = parseCommand(new URLSearchParams({ ...fields, channel_id: channel }), rules)
+    assert.equal(await invite(parsed, rules, f.slack), true)
+    assert.equal(f.calls.at(-1), 'admin.conversations.invite')
+  })
+}
+test('denies a requester authorized only for another guest', async () => {
   const scoped = structuredClone(policy)
-  scoped.guests.UOTHER = { actorIds: ['UA'], groupIds: [], channelIds: ['C2'] }
+  scoped.guests.UOTHER = { actorIds: ['UA'], groupIds: ['S1'] }
   scoped.guests.UG.actorIds = []
   const f = fixture()
   f.members.length = 0
   assert.equal(await invite(job, scoped, f.slack), false)
-  assert.equal(await invite({ ...job, channel: 'C2' }, scoped, f.slack), false)
-  assert.equal(await invite({ ...job, guest: 'UUNKNOWN' }, scoped, f.slack), false)
   assert.ok(!f.calls.includes('admin.conversations.invite'))
+})
+test('denies an unconfigured guest before any Slack call', async () => {
+  const f = fixture()
+  assert.equal(parseCommand(new URLSearchParams({ ...fields, text: '<@UUNKNOWN>' }), policy), null)
+  assert.equal(await invite({ ...job, guest: 'UUNKNOWN' }, policy, f.slack), false)
+  assert.deepEqual(f.calls, [])
+})
+test('accepts guest permissions and rejects legacy channel restrictions at startup', () => {
+  assert.equal(validatePolicy(policy), policy)
+  const legacy = structuredClone(policy)
+  legacy.guests.UG.channelIds = ['C1']
+  assert.throws(() => commandServer({ policy: legacy, secret: 'secret' }), /Remove obsolete channelIds/)
 })
 test('HTTP and Slack API errors never count as a successful write', async () => {
   for (const response of [new Response(null, { status: 429 }), Response.json({ ok: false, error: 'not_allowed' })]) {
@@ -92,7 +113,7 @@ test('HTTP and Slack API errors never count as a successful write', async () => 
     await assert.rejects(client.invite('C1', 'UG'), /failure/)
   }
 })
-for (const [field, value] of Object.entries({ enterprise_id: 'E2', team_id: 'T2', channel_id: 'C2', text: '<@UG> <@UA>',
+for (const [field, value] of Object.entries({ enterprise_id: 'E2', team_id: 'T2', channel_id: 'D1', text: '<@UG> <@UA>',
   command: '/other', response_url: 'https://example.org/commands/T1/test' })) {
   test('rejects incorrect ' + field, () => {
     assert.equal(parseCommand(Buffer.from(new URLSearchParams({ ...fields, [field]: value }).toString()), policy), null)

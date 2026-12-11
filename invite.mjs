@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
-const ids = { actorIds: /^[UW][A-Z0-9]+$/, groupIds: /^S[A-Z0-9]+$/, channelIds: /^C[A-Z0-9]+$/ }
+const ids = { actorIds: /^[UW][A-Z0-9]+$/, groupIds: /^S[A-Z0-9]+$/ }
+const channelId = /^C[A-Z0-9]+$/
 
 export function validatePolicy(policy) {
   if (typeof policy?.teamId !== 'string' || !/^T[A-Z0-9]+$/.test(policy.teamId) ||
@@ -10,6 +11,7 @@ export function validatePolicy(policy) {
   }
   for (const [guest, rule] of Object.entries(policy.guests)) {
     if (!ids.actorIds.test(guest)) throw new Error('Invalid guest ID')
+    if (Object.hasOwn(rule, 'channelIds')) throw new Error('Remove obsolete channelIds from guest policy: ' + guest)
     for (const [key, pattern] of Object.entries(ids)) {
       if (!Array.isArray(rule[key]) || !rule[key].every(id => typeof id === 'string' && pattern.test(id))) {
         throw new Error('Invalid guest policy: ' + key)
@@ -35,7 +37,7 @@ export function parseCommand(raw, policy) {
   const channel = get('channel_id')
   if (get('command') !== '/invite-guest' || get('team_id') !== policy.teamId ||
       get('enterprise_id') !== policy.enterpriseId || !guest || !ids.actorIds.test(actor) ||
-      !policy.guests[guest]?.channelIds.includes(channel)) return null
+      !channelId.test(channel) || !Object.hasOwn(policy.guests, guest)) return null
   const responseUrl = get('response_url')
   if (!/^https:\/\/hooks\.slack\.com\/commands\/[A-Za-z0-9_/-]+$/.test(responseUrl)) return null
   return { actor, guest, channel, responseUrl }
@@ -54,7 +56,7 @@ function localHuman(user, id, policy, restricted) {
 export async function invite(job, policy, slack) {
   const { actor, guest, channel } = job
   const rule = policy.guests[guest]
-  if (!rule?.channelIds.includes(channel)) return false
+  if (!rule || !channelId.test(channel)) return false
   if (!localHuman((await slack.read('users.info', { user: actor })).user, actor, policy, false)) return false
   if (!rule.actorIds.includes(actor)) {
     let allowed = false
